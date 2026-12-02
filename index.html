@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#04060e" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <title>Starfall — Asteroid Assault</title>
 <style>
   *{box-sizing:border-box}
@@ -14,6 +18,8 @@
     font-family:ui-sans-serif,system-ui,"Segoe UI",Roboto,Arial,sans-serif;
     overflow:hidden;
     -webkit-tap-highlight-color:transparent;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+    overscroll-behavior:none;
     display:flex; align-items:center; justify-content:center;
   }
   #stage{
@@ -31,7 +37,8 @@
   #hud{
     position:absolute; top:0; left:0; right:0;
     display:flex; justify-content:space-between; align-items:flex-start;
-    gap:8px; padding:12px 16px 0;
+    gap:8px;
+    padding:calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left));
     pointer-events:none;
     font-variant-numeric:tabular-nums;
     letter-spacing:.14em;
@@ -67,7 +74,8 @@
   #overlay{
     position:absolute; inset:0;
     display:flex; align-items:center; justify-content:center;
-    padding:24px;
+    padding:calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+    overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y;
     background:radial-gradient(circle at 50% 30%, rgba(10,22,46,.78), rgba(3,5,12,.94) 70%);
     backdrop-filter:blur(3px);
     opacity:0; pointer-events:none;
@@ -75,7 +83,7 @@
     text-align:center;
   }
   #overlay.show{opacity:1;pointer-events:auto}
-  .panel{max-width:430px;width:100%}
+  .panel{max-width:430px;width:100%;margin:auto}
   .kicker{
     font-size:9px;letter-spacing:.42em;text-transform:uppercase;
     color:rgba(140,200,235,.7);margin-bottom:14px;
@@ -124,6 +132,53 @@
   .stat-row b{display:block;font-size:20px;color:#eafcff;letter-spacing:.04em;margin-top:4px;text-shadow:0 0 16px rgba(72,232,255,.6)}
   .hintline{margin-top:16px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:rgba(140,185,215,.5)}
   .hintline b{color:#8fe3ff}
+
+  /* ---------- touch controls ---------- */
+  #pauseBtn{
+    position:absolute;
+    top:calc(env(safe-area-inset-top) + 56px);
+    right:calc(12px + env(safe-area-inset-right));
+    width:46px;height:46px;padding:0;
+    display:none;align-items:center;justify-content:center;
+    font-size:13px;letter-spacing:0;line-height:1;
+    color:#bfefff;
+    background:rgba(8,20,38,.78);
+    border:1px solid rgba(72,232,255,.32);border-radius:12px;
+    box-shadow:0 0 18px rgba(72,232,255,.18);
+    -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+  }
+  #pauseBtn:active{background:rgba(20,52,80,.92)}
+
+  .touch-hints{
+    display:none;flex-direction:column;gap:9px;
+    margin:0 auto 20px;max-width:330px;
+    font-size:12.5px;line-height:1.4;
+    color:rgba(180,215,238,.85);text-align:left;
+  }
+  .touch-hints b{color:#93e7ff}
+  .hint-touch{display:none}
+
+  @media (pointer:coarse){
+    .keys{display:none}
+    .touch-hints{display:flex}
+    .hint-kbd{display:none}
+    .hint-touch{display:block}
+    button{min-height:48px}
+  }
+  @media (max-height:540px){
+    #overlay{padding:12px}
+    h1{font-size:clamp(30px,7.5vh,48px)}
+    .kicker{margin-bottom:8px}
+    .sub{margin-bottom:12px;font-size:12px;line-height:1.45}
+    .keys,.touch-hints{margin-bottom:12px}
+    .stat-row{margin:10px 0 2px}
+    button{padding:12px 28px}
+    .hintline{display:none}
+  }
+  @media (max-width:400px){
+    .val{font-size:17px}
+    .tag{font-size:8px}
+  }
 </style>
 </head>
 <body>
@@ -145,6 +200,7 @@
     </div>
   </div>
 
+  <button id="pauseBtn" aria-label="Pause">❙❙</button>
   <div id="toast"></div>
   <div id="overlay"></div>
 </div>
@@ -166,8 +222,13 @@
     wave: document.getElementById('wave'),
     lives: document.getElementById('lives'),
     overlay: document.getElementById('overlay'),
-    toast: document.getElementById('toast')
+    toast: document.getElementById('toast'),
+    pauseBtn: document.getElementById('pauseBtn')
   };
+
+  function buzz(ms){
+    if (navigator.vibrate){ try { navigator.vibrate(ms); } catch (e) {} }
+  }
 
   var TAU = Math.PI * 2;
   function rand(a, b){ return a + Math.random() * (b - a); }
@@ -198,7 +259,7 @@
     makeStars();
     if (player){
       player.x = clamp(player.x, 18, W - 18);
-      player.y = H - 62;
+      player.y = clamp(player.y, 96, H - 34);
     }
   }
 
@@ -237,7 +298,7 @@
   var player = null;
   var bullets = [], ebullets = [], enemies = [], particles = [], powerups = [], waveQueue = [];
   var keys = new Set();
-  var pointer = { down: false, x: null };
+  var pointer = { down: false, x: null, y: null };
   var toastTimer = null;
 
   var G = {
@@ -551,11 +612,18 @@
     if (dir !== 0){
       player.x += dir * speed * dt;
       pointer.x = null;
+      pointer.y = null;
     } else if (pointer.down && pointer.x !== null){
-      var dx = pointer.x - player.x;
-      player.x += clamp(dx, -speed * dt, speed * dt);
+      // touch / mouse: the ship follows the finger, lifted above it so it stays visible
+      var touchSpeed = 900;
+      player.x += clamp(pointer.x - player.x, -touchSpeed * dt, touchSpeed * dt);
+      if (pointer.y !== null){
+        var ty = clamp(pointer.y - 46, 96, H - 34);
+        player.y += clamp(ty - player.y, -touchSpeed * dt, touchSpeed * dt);
+      }
     }
     player.x = clamp(player.x, PLAYER_R + 8, W - PLAYER_R - 8);
+    player.y = clamp(player.y, 96, H - 34);
 
     player.cooldown -= dt;
     player.invuln = Math.max(0, player.invuln - dt);
@@ -579,6 +647,7 @@
     }
 
     G.lives -= 1;
+    buzz(70);
     player.invuln = 2.0;
     player.rapid = 0;
     player.triple = 0;
@@ -661,7 +730,7 @@
     explode(e.x, e.y, e.hue, e.type === 'boss' ? 80 : (e.type === 'brute' ? 26 : 15), e.type === 'boss' ? 2.6 : 1.4);
     G.shake = Math.min(24, G.shake + (e.type === 'boss' ? 18 : (e.type === 'brute' ? 7 : 3)));
     maybeDrop(e);
-    if (e.type === 'boss') toast('Capital rock destroyed', 1500);
+    if (e.type === 'boss'){ toast('Capital rock destroyed', 1500); buzz(35); }
     syncHud();
   }
 
@@ -777,11 +846,17 @@
           '<span><b>← →</b> or <b>A D</b> steer</span>' +
           '<span><b>Space</b> fire</span>' +
           '<span><b>P</b> pause</span>' +
-          '<span><b>Drag</b> touch to fly &amp; fire</span>' +
+          '<span><b>Mouse</b> fly &amp; fire</span>' +
+        '</div>' +
+        '<div class="touch-hints">' +
+          '<span><b>Drag</b> anywhere to fly your ship</span>' +
+          '<span>It <b>fires automatically</b> while you hold</span>' +
+          '<span>Tap <b>❙❙</b> top-right to pause</span>' +
         '</div>' +
         '<button id="startBtn">Launch</button>' +
         '<div class="stat-row"><div>Best<b>' + bestScore.toLocaleString() + '</b></div></div>' +
-        '<div class="hintline">Press <b>Space</b> to start</div>' +
+        '<div class="hintline hint-kbd">Press <b>Space</b> to start</div>' +
+        '<div class="hintline hint-touch">Tap <b>Launch</b> to start</div>' +
       '</div>'
     );
     var b = document.getElementById('startBtn');
@@ -800,7 +875,7 @@
           '<div>Level<b>' + G.level + '</b></div>' +
         '</div>' +
         '<button id="resumeBtn" style="margin-top:22px">Resume</button>' +
-        '<div class="hintline">Press <b>P</b> to continue</div>' +
+        '<div class="hintline hint-kbd">Press <b>P</b> to continue</div>' +
       '</div>'
     );
     var b = document.getElementById('resumeBtn');
@@ -822,7 +897,7 @@
           '<div>Best<b>' + bestScore.toLocaleString() + '</b></div>' +
         '</div>' +
         '<button id="againBtn" style="margin-top:22px">Fly again</button>' +
-        '<div class="hintline">Press <b>Space</b> to retry</div>' +
+        '<div class="hintline hint-kbd">Press <b>Space</b> to retry</div>' +
       '</div>'
     );
     var b = document.getElementById('againBtn');
@@ -916,6 +991,7 @@
     pointer.down = true;
     var r = canvas.getBoundingClientRect();
     pointer.x = e.clientX - r.left;
+    pointer.y = e.clientY - r.top;
     if (G.state !== 'playing' && G.state !== 'levelclear') primaryAction();
   });
 
@@ -923,7 +999,18 @@
     if (!pointer.down) return;
     var r = canvas.getBoundingClientRect();
     pointer.x = e.clientX - r.left;
+    pointer.y = e.clientY - r.top;
   });
+
+  el.pauseBtn.addEventListener('click', function(e){
+    e.preventDefault();
+    if (G.state === 'playing') pauseGame();
+    else if (G.state === 'paused') resumeGame();
+  });
+
+  // stop iOS double-tap zoom and pinch gestures on the play field
+  document.addEventListener('gesturestart', function(e){ e.preventDefault(); });
+  document.addEventListener('dblclick', function(e){ e.preventDefault(); });
 
   function pointerUp(){ pointer.down = false; }
   canvas.addEventListener('pointerup', pointerUp);
@@ -1341,13 +1428,17 @@
   }
 
   /* ---------------- loop ---------------- */
-  var last = 0;
+  var last = 0, lastState = null;
   function frame(now){
     if (!last) last = now;
     var dt = (now - last) / 1000;
     last = now;
     if (dt > 0.06) dt = 0.06;
     update(dt);
+    if (G.state !== lastState){
+      lastState = G.state;
+      el.pauseBtn.style.display = G.state === 'playing' ? 'flex' : 'none';
+    }
     draw();
     requestAnimationFrame(frame);
   }
